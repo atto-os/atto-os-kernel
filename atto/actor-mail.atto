@@ -1,0 +1,44 @@
+// Actor mailbox — example for attos-kernel (atto-os-kernel).
+//
+// Maps onto docs/MAILBOX-CONTRACT.md:
+//  - each actor owns a bounded Mailbox<N> inbox,
+//  - the kernel admits messages as (tick, admission seq) pairs and keeps
+//    the inbox sorted, so delivery is always minimum-(tick, seq) first,
+//  - a full inbox rejects the sender (backpressure) instead of dropping,
+//  - a tick older than the inbox watermark is rejected, not clamped,
+//  - the actor holds no authority beyond granted capabilities.
+
+define durable actor WorkerActor as
+    state inbox: Mailbox<4>;   // bounded: at most 4 pending envelopes
+    state processed: int = 0;
+
+    // The kernel-side admission path (conceptually):
+    //   Mailbox::push(tick) -> Ok(MessageEnvelope { tick, seq })
+    //   or MailboxError::Overflow / MailboxError::PastTick.
+    //
+    // The handler path (conceptually):
+    //   Mailbox::recv() -> Option<MessageEnvelope>, moving the watermark
+    //   forward to the received tick.
+
+    receive(ActorMail<int> mail): void {
+        // One executor step: count the delivery. In the real kernel the
+        // envelope carrying this mail was already ordered by
+        // (tick, admission seq) inside the mailbox.
+        processed = processed + 1;
+    }
+end
+
+pub fnc main(): int {
+    // Scenario the tests in src/lib.rs pin down:
+    //   push(4) -> (4, seq 0)
+    //   push(1) -> (1, seq 1)
+    //   push(4) -> (4, seq 2)
+    //   recv    -> (1, 1), then (4, 0), then (4, 2)   (sorted, FIFO in tick)
+    //   push when full -> Overflow (mailbox unchanged)
+    //   push(tick < watermark) -> PastTick (rejected, not clamped)
+    //
+    // Capability side: WorkerActor must be granted Capability::ReadClock
+    // before it can read the kernel clock; ungranted checks fail with
+    // NotGranted, revoked checks with Revoked.
+    return 0;
+}
